@@ -3,6 +3,25 @@
 A note records a committed decision, written from catalog facts and session state,
 never from what the user typed. Notes are embedded as vectors and searched by cosine
 similarity, so a later session can ask what an earlier one decided.
+
+Why the store is local rather than Vertex AI Search, the RAG Engine or Memory Bank:
+
+* The project has to run, and be tested in CI, with no account, credentials or
+  network. Each hosted option needs a provisioned resource (a search data store, a
+  RAG corpus or an Agent Engine) and a paid call for every write and every search.
+* The data is tiny. A few short notes per session fit in one SQLite table, and a
+  linear scan over them is faster than a network round trip.
+* A note must change when the decision changes. ADK's hosted memory services ingest
+  a session's events (the RAG service uploads their text, Memory Bank generates
+  memories from them) instead of a derived note, so the user's words would leave the
+  machine, and the ADK memory interface has no call to retract a note that a later
+  decision supersedes. Here, consolidation replaces a session's notes outright.
+
+The price is search quality: matching is lexical, not semantic (see ``embed``). That
+is acceptable for eight fictional grants and would not be for a real catalog. Nothing
+else depends on this class: ``recall_decisions`` calls ADK's ``search_memory`` and the
+runtime calls ``add_session_to_memory``, so another ``BaseMemoryService`` can take
+its place.
 """
 
 import asyncio

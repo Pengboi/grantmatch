@@ -45,11 +45,17 @@ _UNREADABLE = "Cannot open the session store. Check the path or choose a new fil
 def _context_cache() -> ContextCacheConfig:
     """Let ADK cache the static instruction and tool declarations of a hosted Gemini model.
 
-    ADK creates a cache only once a request reaches Gemini's 4,096-token minimum. Requests
-    for this small catalog are far below that, so none is created today; caching engages
-    by itself if the static prefix grows. ADK marks the feature experimental and warns once
-    per process when it is configured and again when it is first used; neither notice is
-    actionable for someone running the CLI, so both are silenced here, narrowly.
+    ADK creates a cache only once a request reaches Gemini's 4,096-token minimum, and a
+    cache pays off only for a prefix that many requests share. Here the shared prefix is
+    the instruction and tool declarations, roughly 700 tokens at four characters each, and
+    the project fetches no documents: the catalog is eight fictional grants held in code.
+    So no cache is created today. A catalog of hundreds of grants, or long funder
+    guidelines kept in the instruction, would cross the minimum, and caching would then
+    engage by itself.
+
+    ADK marks the feature experimental and warns once per process when it is configured
+    and again when it is first used; neither notice is actionable for someone running
+    the CLI, so both are silenced here, narrowly.
     """
     warnings.filterwarnings(
         "ignore", message=r"\[EXPERIMENTAL\] GeminiContextCacheManager", category=UserWarning
