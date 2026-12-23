@@ -27,3 +27,9 @@ dist/
 .DS_Store
 # Local solver state can contain installation-specific mirror URLs.
 uv.lock
+# Terraform working files and state can hold project identifiers.
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+*.tfplan

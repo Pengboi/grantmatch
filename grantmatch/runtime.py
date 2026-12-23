@@ -1,32 +1,62 @@
-"""One ADK session per conversation: in memory by default, or in a local SQLite file."""
+"""One ADK session per conversation: in memory by default, or in a local SQLite file.
+
+Each turn is cleaned of personal details first. After a turn that changes the committed
+selection, long-term memory is consolidated in the background, off the reply path.
+"""
 
 import asyncio
 import re
 import sqlite3
-from collections.abc import AsyncIterator, Callable, Mapping
+import warnings
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from contextlib import aclosing
 from pathlib import Path
 from time import perf_counter
 from uuid import uuid4
 
+from google.adk.agents.context_cache_config import ContextCacheConfig
 from google.adk.agents.run_config import RunConfig
+from google.adk.apps.app import App
 from google.adk.events import Event
 from google.adk.models.base_llm import BaseLlm
-from google.adk.runners import InMemoryRunner, Runner
+from google.adk.runners import Runner
+from google.adk.sessions.in_memory_session_service import InMemorySessionService
 from google.genai import types
 from opentelemetry.trace import StatusCode, get_tracer
 
 from .agent import build_agent
+from .memory import DecisionMemory
+from .privacy import LocalRedactor
 from .vertex import ConfigurationError, provider_error
 
 APP = "grantmatch"
 USER = "demo"
 SCOPE = "grantmatch"  # This application's own spans; ADK's use another scope.
 DEFAULT_SESSION = "default"
+# Turns that can change the committed selection, and so what memory should say.
+COMMITS = ("match", "save", "reset")
+RedactorFn = Callable[[str], Awaitable[tuple[str, dict[str, int]]]]
 _SESSION_NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,31}")
 # A no-op until grantmatch.telemetry.configure installs an exporter.
 _tracer = get_tracer(SCOPE)
 _UNREADABLE = "Cannot open the session store. Check the path or choose a new file."
+
+
+def _context_cache() -> ContextCacheConfig:
+    """Let ADK cache the static instruction and tool declarations of a hosted Gemini model.
+
+    ADK creates a cache only once a request reaches Gemini's 4,096-token minimum. Requests
+    for this small catalog are far below that, so none is created today; caching engages
+    by itself if the static prefix grows. ADK marks the feature experimental and warns once
+    per process when it is configured and again when it is first used; neither notice is
+    actionable for someone running the CLI, so both are silenced here, narrowly.
+    """
+    warnings.filterwarnings(
+        "ignore", message=r"\[EXPERIMENTAL\] GeminiContextCacheManager", category=UserWarning
+    )
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", UserWarning)
+        return ContextCacheConfig(min_tokens=4096, ttl_seconds=900, cache_intervals=10)
 
 
 def _open(path: Path):
@@ -45,7 +75,8 @@ class Conversation:
     """Serialize turns to prevent overlapping edits to the same session.
 
     With ``store``, the session's working state and transcript live in that SQLite
-    file, and a later conversation with the same ``session`` name resumes them.
+    file, and a later conversation with the same ``session`` name resumes them. The
+    same file holds the decision memory that every session of the user can search.
     """
 
     def __init__(
@@ -56,6 +87,7 @@ class Conversation:
         trace: Callable[[dict], None] | None = None,
         store: Path | None = None,
         session: str | None = None,
+        redactor: RedactorFn | None = None,
     ):
         if team is not None:
             from .team import build_team
@@ -70,7 +102,7 @@ class Conversation:
         if store is None:
             if session is not None:
                 raise ConfigurationError("A named session needs a store.")
-            self.runner = InMemoryRunner(agent=agent, app_name=APP)
+            sessions = InMemorySessionService()
             self.session_id = uuid4().hex
         else:
             self.session_id = DEFAULT_SESSION if session is None else session
@@ -78,7 +110,19 @@ class Conversation:
                 raise ConfigurationError(
                     "Name a session with 1 to 32 lowercase letters, digits or hyphens."
                 )
-            self.runner = Runner(agent=agent, app_name=APP, session_service=_open(Path(store)))
+            sessions = _open(Path(store))
+        try:
+            self.memory = DecisionMemory(None if store is None else Path(store))
+        except sqlite3.Error as error:
+            raise ConfigurationError(_UNREADABLE) from error
+        app = App(
+            name=APP,
+            root_agent=agent,
+            context_cache_config=None if self._mode == "command" else _context_cache(),
+        )
+        self.runner = Runner(app=app, session_service=sessions, memory_service=self.memory)
+        self._redact = redactor or LocalRedactor()
+        self._pending: set[asyncio.Task] = set()
         self.resumed = False
         self._trace = trace
         self._lock = asyncio.Lock()
@@ -97,10 +141,39 @@ class Conversation:
         return self
 
     async def __aexit__(self, *exc):
-        await self.runner.close()
+        try:
+            await self._settle()
+        finally:
+            self.memory.close()
+            await self.runner.close()
+
+    async def _consolidate(self) -> None:
+        """Bring long-term memory in line with the session. Runs after the reply is returned."""
+        with _tracer.start_as_current_span(
+            "grantmatch.memory.consolidate", record_exception=False, set_status_on_exception=False
+        ) as span:
+            try:
+                session = await self.runner.session_service.get_session(
+                    app_name=APP, user_id=USER, session_id=self.session_id
+                )
+                await self.runner.memory_service.add_session_to_memory(session)
+            except Exception as error:
+                span.set_attribute("error.type", type(error).__name__)
+                span.set_status(StatusCode.ERROR, type(error).__name__)
+                raise
+
+    async def _settle(self) -> None:
+        """Wait for background consolidation. A failure is reported, never fatal to a turn."""
+        pending, self._pending = self._pending, set()
+        for outcome in await asyncio.gather(*pending, return_exceptions=True):
+            if isinstance(outcome, Exception) and self._trace:
+                self._trace(
+                    {"trace_id": None, "stage": "memory", "error_type": type(outcome).__name__}
+                )
 
     async def send(self, message: str) -> dict:
         async with self._lock:
+            await self._settle()
             started = perf_counter()
             self.last_calls = []
             record = {}
@@ -111,7 +184,10 @@ class Conversation:
                 span.set_attribute("grantmatch.mode", self._mode)
                 try:
                     async with asyncio.timeout(125 if self._targets else 30):
-                        reply = await self._run(message, record, started)
+                        # Nothing downstream sees the original: not the transcript, the
+                        # memory search, a log line or a hosted model.
+                        message, found = await self._redact(message)
+                        reply = await self._run(message, record, started, sum(found.values()))
                 except Exception as error:
                     kind = provider_error(error)
                     span.set_attribute("error.type", kind)
@@ -133,9 +209,15 @@ class Conversation:
                 span.set_attribute("grantmatch.status", reply["status"])
                 if "review" in reply:
                     span.set_attribute("grantmatch.review", reply["review"])
+                if found:
+                    reply["redacted"] = found
+                    span.set_attribute("grantmatch.redactions", sum(found.values()))
+                if reply["action"] in COMMITS and reply["status"] in ("ok", "no_match"):
+                    # Created inside the span, so the consolidation span joins this trace.
+                    self._pending.add(asyncio.create_task(self._consolidate()))
                 return reply
 
-    async def _run(self, message: str, record: dict, started: float) -> dict:
+    async def _run(self, message: str, record: dict, started: float, redactions: int) -> dict:
         content = types.Content(role="user", parts=[types.Part(text=message)])
         stream = self.runner.run_async(
             user_id=USER,
@@ -144,9 +226,11 @@ class Conversation:
             run_config=RunConfig(max_llm_calls=len(self._targets) or 1),
         )
         async with aclosing(stream):
-            return await self._collect(stream, record, started)
+            return await self._collect(stream, record, started, redactions)
 
-    async def _collect(self, stream: AsyncIterator[Event], record: dict, started: float) -> dict:
+    async def _collect(
+        self, stream: AsyncIterator[Event], record: dict, started: float, redactions: int
+    ) -> dict:
         data = None
         answer = None
         async for event in stream:
@@ -180,6 +264,8 @@ class Conversation:
                     if meta.get("review"):
                         record["review"] = meta["review"]
                         data = {**data, "review": meta["review"]}
+                if redactions:
+                    record["redactions"] = redactions
                 stage = "brief"
             if record.get("origin") == "model":
                 if event.author in self._targets:

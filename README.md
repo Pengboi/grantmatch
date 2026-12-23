@@ -41,24 +41,29 @@ Start an interactive session with `python -m grantmatch`, or run the offline ADK
 | `why G02` | The agent still evaluates the original $12,000 request. |
 | `match spark 8000` | This explicit command changes the active budget. |
 | `save G02` then `saved` | The shortlist contains G02 once. Saving it does not submit an application. |
+| `recall robotics` | The agent lists the remembered G02 decision. |
 | `match tide 8000` | Changing applicants clears the shortlist. G06 qualifies on its closing day. |
 | `match moss 1000000` | The agent reports no match instead of recommending an ineligible bid. |
 
 Use `help` to list applicants, `reset` to clear the working selection, and `quit` to leave the Python CLI. A command that ends in `?` only reads: `saved?` lists the shortlist, but `match spark 8000?` is declined. See the [English demo walkthrough](docs/demo.md) for a short presentation sequence.
 
-## Keep a session and export traces
+## Memory, privacy and traces
 
-Both options are off by default and need no account:
+All four features below work offline and need no account:
 
 ```bash
-python -m grantmatch --store grantmatch.db 'match spark 12000' 'save G01'
-python -m grantmatch --store grantmatch.db saved
-python -m grantmatch --otel console 'match spark 12000'
+python -m grantmatch --store grantmatch.db --session spring 'match spark 8000' 'save G02'
+python -m grantmatch --store grantmatch.db --session autumn 'recall robotics'
+python -m grantmatch 'Email jo@example.org about G02'
+python -m grantmatch --trace --otel console 'match spark 12000'
 ```
 
-The second command runs in a new process and still lists G01. `--store` keeps the session in a local SQLite file, and `--session NAME` selects a separate one. The file holds what you typed, so keep it private.
+- **Sessions and long-term memory.** `--store` keeps each named session in a local SQLite file. The second command runs in a different session and still finds the G02 decision: committed decisions are consolidated into a small vector store in the background, and `recall` searches it. Search is lexical, not neural.
+- **Compacted context.** A hosted model never receives the transcript. It receives a typed summary that stays the same size as the session grows.
+- **Personal details.** The third command removes the address before the input is stored, searched, logged or sent to a model, and reports `Removed before processing: EMAIL_ADDRESS ×1.`
+- **Logs and traces.** `--trace` writes structured JSON log records through Python's `logging`. `--otel console` prints OpenTelemetry spans, and `--otel otlp` sends them to the collector named in `OTEL_EXPORTER_OTLP_ENDPOINT`. With both flags, each log record carries the trace and span IDs of its turn.
 
-The third command prints OpenTelemetry spans to standard error, one JSON object per line. `--otel otlp` sends them to the collector named in `OTEL_EXPORTER_OTLP_ENDPOINT`. See [memory](docs/architecture.md#keep-a-session-between-runs) and [span export](docs/architecture.md#export-opentelemetry-spans).
+The store holds your redacted input, so keep it private. See [context and memory](docs/architecture.md#context-and-memory), [privacy](docs/architecture.md#remove-personal-details), [logs](docs/architecture.md#read-a-trace) and [span export](docs/architecture.md#export-opentelemetry-spans).
 
 ## Architecture
 
@@ -94,11 +99,11 @@ Use these links to inspect each design choice and reproduce its behavior:
 
 | Criterion | Implementation | Evidence to inspect |
 | --- | --- | --- |
-| Tool & Interface Design | [Eight typed tools](grantmatch/tools.py) and a [read-only model allowlist](grantmatch/planner.py) | [Schema and validation tests](tests/test_agent.py) check malformed arguments, unauthorized writes and duplicate calls. |
-| Context & Memory | [ADK session state](grantmatch/runtime.py) with pending input, committed budget and shortlist, and an optional SQLite store that resumes a named session | [Eight conversation stories](evals/scenarios.json) exercise 52 turns, including preview isolation, changing applicants and recovery. [Restart tests](tests/test_persistence.py) reopen a stored session. |
+| Tool & Interface Design | [Nine typed tools](grantmatch/tools.py) and a [read-only model allowlist](grantmatch/planner.py) | [Schema and validation tests](tests/test_agent.py) check malformed arguments, unauthorized writes and duplicate calls. |
+| Context & Memory | [Session state](grantmatch/runtime.py) with an optional SQLite store; a [compacted history summary](grantmatch/context.py) for the model; [long-term decision memory](grantmatch/memory.py) in a vector store, consolidated in the background; ADK context caching configured for hosted models | [Conversation stories](evals/scenarios.json) cover 52 turns. Tests cover [restarts](tests/test_persistence.py), [compaction](tests/test_context.py) and [recall across sessions](tests/test_memory.py). Caching is configured but never triggers at this catalog size. |
 | Orchestration & Logic | [Six-role team](grantmatch/team.py), [deterministic scoring](grantmatch/scoring.py) and [validated handoffs](grantmatch/handoff.py) | [Concurrency and veto tests](tests/test_team.py) and [budget boundary checks](tests/test_alternatives.py) cover ordering and correctness. |
-| Observability & Tracing | [Structured turn traces](grantmatch/runtime.py), opt-in [OpenTelemetry export](grantmatch/telemetry.py) and [team evaluation reports](evals/team.py) | [Trace example](docs/architecture.md#read-a-trace), [span export tests](tests/test_telemetry.py) and [regression checks](tests/test_team_eval.py) that distinguish live evidence from replay. |
-| Infrastructure & CI/CD | [Installable package](pyproject.toml), [non-root container](Dockerfile) and [GitHub Actions](.github/workflows/ci.yml) | [Build and test instructions](docs/evaluation.md#continuous-integration-and-container) cover the installed wheel, offline tests and container smoke check. There is no automatic deployment. |
+| Observability & Tracing | [Structured logs](grantmatch/logs.py) through a logging library, opt-in [OpenTelemetry export](grantmatch/telemetry.py), [PII redaction](grantmatch/privacy.py) with an optional Cloud DLP pass, and [team evaluation reports](evals/team.py) | Tests cover the [log format and trace join](tests/test_logs.py), [span export](tests/test_telemetry.py) and [redaction](tests/test_privacy.py). The Cloud DLP pass is tested with a stand-in transport only. |
+| Infrastructure & CI/CD | [Installable package](pyproject.toml), [non-root container](Dockerfile), [GitHub Actions](.github/workflows/ci.yml) and [Terraform](infra/terraform/README.md) for the registry, job identity and smoke job | [Build and test instructions](docs/evaluation.md#continuous-integration-and-container) cover the installed wheel, offline tests and container check. CI validates the Terraform; it has not been applied, and nothing is deployed automatically. |
 
 ## Verify the project
 
@@ -116,7 +121,14 @@ The [evaluation guide](docs/evaluation.md) distinguishes local regression result
 
 ## Scope and limitations
 
-GrantMatch is a teaching example, not a grant database or funding adviser. It does not retrieve external documents, manage real applications or predict awards. Without `--store`, its memory lasts for one process. With it, one session persists in a local file; GrantMatch keeps no profile across sessions, and a model sees only the current question. No account, model download, API key or paid service is required to review the offline project. Never put credentials, real applicant data, raw provider logs, session stores or private configuration in the repository or a public demo.
+GrantMatch is a teaching example, not a grant database or funding adviser. It does not retrieve external documents, manage real applications or predict awards. Several parts are deliberately small or unproven:
+
+- **Memory.** Recall matches words, not meaning, and remembers committed decisions only. Without `--store` it lasts for one process.
+- **Context caching.** It is configured for hosted models but never triggers, because requests are far below Gemini's minimum cache size.
+- **Redaction.** The local detectors are patterns for five kinds of detail. They do not find names or postal addresses.
+- **Cloud paths.** The Cloud DLP pass and the Terraform configuration have not been run against Google Cloud by the author. The live model results in the [evaluation guide](docs/evaluation.md) predate the latest changes to what the model receives.
+
+No account, model download, API key or paid service is required to review the offline project. Never put credentials, real applicant data, raw provider logs, session stores or private configuration in the repository or a public demo.
 
 ## License
 

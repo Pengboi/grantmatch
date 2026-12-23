@@ -58,7 +58,7 @@ def test_offline_with_no_network(monkeypatch):
 def test_native_tools_have_schemas_and_context_is_not_a_model_argument():
     navigator, writer = root_agent.sub_agents
     assert writer.name == "BriefWriter"
-    assert len(navigator.tools) == 8
+    assert len(navigator.tools) == 9
     for tool in navigator.tools:
         declaration = tool._get_declaration()
         assert declaration.name == tool.name and declaration.description
@@ -158,7 +158,7 @@ def test_read_commands_accept_a_question_mark_and_hints_stay_relevant():
     asyncio.run(run())
 
 
-def test_opt_in_interpretation_sees_only_current_turn_and_cannot_write():
+def test_opt_in_interpretation_sees_a_typed_summary_not_past_turns_and_cannot_write():
     async def run():
         model = ScriptedModel(reply=call("explain_grant", grant_id="G02"))
         async with Conversation(model=model) as chat:
@@ -167,7 +167,23 @@ def test_opt_in_interpretation_sees_only_current_turn_and_cannot_write():
             query = "Is G02 still an option at my current budget?"
             answer = await chat.send(query)
             assert answer["eligible"] is False and "$8,000" in answer["text"]
-            assert model.seen == [query]
+            summary, question = model.seen
+            assert question == query and "match spark" not in summary
+            assert json.loads(summary) == {
+                "session_summary": {
+                    "active": {"applicant_id": "spark", "amount": 12000, "saved": []},
+                    "recent": [
+                        {
+                            "action": "match",
+                            "status": "ok",
+                            "applicant_id": "spark",
+                            "amount": 12000,
+                            "ranked": ["G01", "G04"],
+                            "saved": [],
+                        }
+                    ],
+                }
+            }
             model.reply = call("preview_budget", amount=8000)
             assert (await chat.send("Could I get by with eight thousand?"))["ranked"][0] == "G02"
             assert (await chat.send("save G01"))["saved"] == ["G01"]

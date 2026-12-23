@@ -38,17 +38,18 @@ python -m pytest tests/test_team_eval.py
 
 Open the [test that rejects a changed deadline and an extra claim](../tests/test_team_eval.py). Explain why a plausible answer alone is not enough: the evaluator checks tool calls, state, individual facts and the statements the user sees. The [evaluation guide](evaluation.md#results-on-the-synthetic-examples) separates these checks from the model judge's opinion.
 
-## 5. Show memory and tracing
+## 5. Show memory, privacy and tracing
 
-Run these three commands from the checkout root:
+Run these four commands from the checkout root:
 
 ```bash
-python -m grantmatch --store grantmatch.db 'match spark 12000' 'save G01'
-python -m grantmatch --store grantmatch.db saved
-python -m grantmatch --otel console 'why G02'
+python -m grantmatch --store grantmatch.db --session spring 'match spark 8000' 'save G02'
+python -m grantmatch --store grantmatch.db --session autumn 'recall robotics'
+python -m grantmatch 'Email jo@example.org about G02'
+python -m grantmatch --trace --otel console 'match spark 12000'
 ```
 
-The second command is a new process, and the shortlist still contains G01. The third prints one OpenTelemetry trace: point to the `grantmatch.turn` root span and the ADK agent and tool spans beneath it. Delete `grantmatch.db` afterwards.
+The second command is a new process and a different session, and it still recalls the G02 decision. The third reports that an email address was removed before processing. The fourth prints structured log records and one OpenTelemetry trace: point to the `grantmatch.turn` root span, the ADK agent and tool spans beneath it, and the trace ID that each log record shares with them. Delete `grantmatch.db` afterwards.
 
 ## Before sharing a recording
 

@@ -1,7 +1,8 @@
 """A bounded command grammar, with an optional interpret-only model for read requests."""
 
+import json
 import re
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Iterator
 
 from google.adk.agents.callback_context import CallbackContext
 from google.adk.models.base_llm import BaseLlm
@@ -10,10 +11,19 @@ from google.adk.models.llm_response import LlmResponse
 from google.genai import types
 
 from .catalog import APPLICANTS, GRANTS
+from .context import digest
 from .responses import answer_part
 from .scoring import MAX_AMOUNT, MIN_AMOUNT
 
-READ_TOOLS = ("explore_grants", "preview_budget", "explain_grant", "show_shortlist", "guide")
+READ_TOOLS = (
+    "explore_grants",
+    "preview_budget",
+    "explain_grant",
+    "show_shortlist",
+    "recall_decisions",
+    "guide",
+)
+MAX_QUERY = 120
 MONEY = r"\$?([0-9]{1,7}|[0-9]{1,3}(?:,[0-9]{3}){1,2})"
 
 
@@ -54,6 +64,8 @@ def _command(line: str) -> LlmResponse | None:
         return call("preview_budget", amount=_dollars(m[1]))
     if m := re.fullmatch(MONEY, line):
         return call("find_grants", applicant_id="", amount=_dollars(m[1]))
+    if m := re.fullmatch(rf"recall (.{{1,{MAX_QUERY}}})", line):
+        return call("recall_decisions", query=m[1])
     return None
 
 
@@ -70,15 +82,27 @@ class LocalPlanner(BaseLlm):
         yield parse(text or "") or call("guide", invalid=True)
 
 
+def _tool_results(events) -> Iterator[dict]:
+    for event in events:
+        for response in event.get_function_responses():
+            if isinstance(response.response, dict):
+                yield response.response
+
+
 def route_locally(callback_context: CallbackContext, llm_request: LlmRequest) -> LlmResponse | None:
-    """Keep previous turns out of model context. Explicit commands always stay local."""
+    """Explicit commands stay local. A model gets a compacted summary, never past turns."""
     current = callback_context.user_content
     parts = current.parts if current else None
     if not parts or len(parts) != 1 or not parts[0].text or len(parts[0].text) > 240:
         return call("guide", invalid=True)
     if local := parse(parts[0].text):
         return local
+    # Replace the transcript with typed outcomes: bounded in size and free of earlier text.
+    summary = digest(callback_context.state, _tool_results(callback_context.session.events))
     llm_request.contents = [current]
+    if summary:
+        note = json.dumps({"session_summary": summary}, separators=(",", ":"))
+        llm_request.contents.insert(0, types.Content(role="user", parts=[types.Part(text=note)]))
     # Narrow both the model's visible schemas and its allowed outputs. The ADK
     # dispatcher retains the other tools for explicit, locally parsed commands.
     for tool in llm_request.config.tools or []:
@@ -125,6 +149,9 @@ def _validate_call(name: str, args: dict) -> LlmResponse | None:
         key = args["grant_id"]
         if isinstance(key, str) and key in GRANTS:
             return call(name, grant_id=key)
+    if name == "recall_decisions" and set(args) == {"query"}:
+        query = " ".join(args["query"].split()) if isinstance(args["query"], str) else ""
+        return call(name, query=query) if 0 < len(query) <= MAX_QUERY else None
     amount = args.get("amount")
     # Some function-calling transports return JSON numbers as integral floats.
     if type(amount) is float and amount.is_integer():

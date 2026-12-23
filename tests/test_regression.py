@@ -92,8 +92,14 @@ class InspectRequest(BaseLlm):
         config = llm_request.config.tool_config.function_calling_config
         assert set(config.allowed_function_names) == set(READ_TOOLS)
         assert config.mode == "ANY"
-        assert len(llm_request.contents) == 1
-        assert llm_request.contents[0].parts[0].text == "Read this amount for Moss: $8,000"
+        # The compacted session summary, then the question. No earlier prompt or reply.
+        summary, question = llm_request.contents
+        assert json.loads(summary.parts[0].text)["session_summary"]["active"] == {
+            "applicant_id": "spark",
+            "amount": 12000,
+            "saved": [],
+        }
+        assert question.parts[0].text == "Read this amount for Moss: $8,000"
         reply = call("explore_grants", applicant_id="moss", amount=8000.0)
         reply.usage_metadata = types.GenerateContentResponseUsageMetadata(total_token_count=142)
         reply.model_version = "unit-test-version"

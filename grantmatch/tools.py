@@ -148,6 +148,37 @@ def show_shortlist(tool_context: ToolContext) -> dict:
     return {"action": "saved", "status": "ok", "saved": list(tool_context.state.get("saved", []))}
 
 
+async def recall_decisions(query: str, tool_context: ToolContext) -> dict:
+    """Search decisions remembered from this and earlier sessions, without changing anything.
+
+    Args:
+        query: Words naming an applicant, grant or theme, such as robotics shortlist.
+    """
+    text = " ".join(query.split())[:120] if isinstance(query, str) else ""
+    if not text:
+        return problem("recall", "Say what to look for. Try: recall robotics", missing=True)
+    try:
+        found = await tool_context.search_memory(text)
+    except ValueError:
+        return problem("recall", "Decision memory is not available in this runtime.")
+    notes = [
+        {
+            "text": memory.content.parts[0].text,
+            "session": memory.custom_metadata.get("session"),
+            "score": memory.custom_metadata.get("score"),
+        }
+        for memory in found.memories[:3]
+        if memory.content and memory.content.parts and memory.content.parts[0].text
+    ]
+    return {
+        "action": "recall",
+        "status": "ok" if notes else "no_match",
+        "query": text,
+        "notes": notes,
+        "current_session": tool_context.session.id,
+    }
+
+
 def reset_session(tool_context: ToolContext) -> dict:
     """Clear the active applicant, amount, pending question and shortlist for this session."""
     for key in ("applicant_id", "amount", "pending"):
@@ -171,7 +202,8 @@ def guide(invalid: bool = False) -> dict:
         "status": "ok",
         "message": "Choose a fictional applicant:\n"
         + "\n".join(f"  {a.id}: {a.name} — {', '.join(a.tags)}" for a in APPLICANTS.values())
-        + "\nCommands: match spark 12000 · why G02 · what if 8000 · save G01 · saved · reset"
+        + "\nCommands: match spark 12000 · why G02 · what if 8000 · save G01 · saved · "
+        + "recall robotics · reset"
         + "\nAmounts are whole dollars from $1 through $1,000,000. "
         + "A command ending in “?” only reads; it never changes your selection.",
     }
@@ -184,6 +216,7 @@ TOOLS = (
     explain_grant,
     save_grant,
     show_shortlist,
+    recall_decisions,
     reset_session,
     guide,
 )

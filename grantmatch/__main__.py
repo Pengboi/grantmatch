@@ -30,13 +30,18 @@ DEMO = (
 )
 
 
-def trace_event(event: dict) -> None:
-    print(json.dumps(event), file=sys.stderr)
-
-
 async def run(args: argparse.Namespace) -> None:
     async with AsyncExitStack() as stack:
-        model = team = None
+        model = team = redactor = trace = None
+        if args.trace:
+            from .logs import configure, turn_event
+
+            configure()
+            trace = turn_event
+        if args.dlp_project is not None:
+            from .privacy import dlp_redactor
+
+            redactor = dlp_redactor(args.dlp_project)
         if args.team:
             mapping = load_models(args.config, args.model)
             targets = {role: mapping[role] for role in ROLES}
@@ -50,9 +55,10 @@ async def run(args: argparse.Namespace) -> None:
             Conversation(
                 model=model,
                 team=team,
-                trace=trace_event if args.trace else None,
+                trace=trace,
                 store=args.store,
                 session=args.session,
+                redactor=redactor,
             )
         )
         if args.store is not None:
@@ -61,6 +67,9 @@ async def run(args: argparse.Namespace) -> None:
 
         async def turn(command: str) -> None:
             reply = await chat.send(command)
+            if removed := reply.get("redacted"):
+                kinds = ", ".join(f"{kind} ×{count}" for kind, count in sorted(removed.items()))
+                print(f"Removed before processing: {kinds}.", file=sys.stderr)
             print(json.dumps(reply) if args.json else reply["text"])
 
         if args.demo or args.commands:
@@ -86,7 +95,9 @@ def main() -> None:
     parser.add_argument("commands", nargs="*", help="One quoted command per turn")
     parser.add_argument("--demo", action="store_true", help="Run the built-in story")
     parser.add_argument("--json", action="store_true", help="One JSON reply per line")
-    parser.add_argument("--trace", action="store_true", help="Emit trace events to stderr")
+    parser.add_argument(
+        "--trace", action="store_true", help="Write structured JSON turn logs to stderr"
+    )
     parser.add_argument(
         "--otel",
         choices=("console", "otlp"),
@@ -97,6 +108,10 @@ def main() -> None:
     )
     parser.add_argument(
         "--session", help=f"Named session inside --store (default: {DEFAULT_SESSION})"
+    )
+    parser.add_argument(
+        "--dlp-project",
+        help="Also de-identify each input with Cloud DLP in this project. One paid request per turn",
     )
     parser.add_argument(
         "--vertex-project", help="Explicitly opt in to Vertex AI with user ADC and this project"
@@ -136,6 +151,10 @@ def main() -> None:
             f"Vertex AI enabled. Up to {6 if args.team else 1} paid generations per question. Fictional text only.",
             file=sys.stderr,
         )
+    if args.dlp_project is not None:
+        if args.demo:
+            parser.error("--demo is local only and cannot use Cloud DLP.")
+        print("Cloud DLP enabled. One paid inspection per turn.", file=sys.stderr)
     provider = None
     try:
         if args.otel:

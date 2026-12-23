@@ -1,6 +1,7 @@
 """Exercise ADK's Gemini request/response integration with a mock, never user credentials."""
 
 import asyncio
+import json
 from unittest.mock import AsyncMock, Mock
 
 from google.genai import Client, types
@@ -36,7 +37,12 @@ def test_vertex_request_contract_without_network():
             generate.assert_awaited_once()
             sent = generate.await_args.kwargs
             assert sent["model"] == "gemini-fixture"
-            assert [part.text for msg in sent["contents"] for part in msg.parts] == [prompt]
+            summary, question = (part.text for msg in sent["contents"] for part in msg.parts)
+            assert question == prompt
+            assert json.loads(summary)["session_summary"]["recent"][0]["ranked"] == ["G01", "G04"]
+            # The static prefix is far below Gemini's cache minimum, so no cache is created.
+            assert sent["config"].cached_content is None
+            transport.aio.caches.create.assert_not_called()
             assert {d.name for t in sent["config"].tools for d in t.function_declarations} == set(
                 READ_TOOLS
             )

@@ -39,7 +39,7 @@ The following results describe separate runs. They are not an external assessmen
 
 | Execution | Result | Interpretation |
 | --- | --- | --- |
-| Python tests | 223 passed | Clean local installation of the current source on Python 3.13 |
+| Python tests | 264 passed | Clean local installation of the current source on Python 3.13 |
 | Offline navigator replay | 16/16 | Recorded tool choices exercised against the current code |
 | Offline team replay | 10/10 | 50 recorded role decisions; no judge or live model calls |
 | Live navigator, Gemini 3.1 Flash-Lite | 14/16 | Used a shortlist read for a submission request and explored grants without a specified budget |
@@ -48,7 +48,7 @@ The following results describe separate runs. They are not an external assessmen
 
 The two navigator runs used the same dataset. Flash-Lite used 8,144 provider tokens with a reported p95 of 894 ms. Flash used 12,910 tokens with a reported p95 of 2,507 ms. Each run had only 16 observations. The [nearest-rank calculation](../evals/run.py) makes p95 the slowest observation in each run. These measurements do not establish general model superiority or a reliable production latency target.
 
-The live rows are historical. Because of the two Flash-Lite failures, the single navigator now defaults to Gemini 3.5 Flash. The live runs also predate the session store, span export, the reworded decline message and the rule that a command ending in `?` only reads. Rerun the live suites before quoting them for the current code.
+The live rows are historical. Because of the two Flash-Lite failures, the single navigator now defaults to Gemini 3.5 Flash. The live runs and the blind recordings also predate later changes to what a hosted model receives: a sixth read-only tool (`recall_decisions`), two more instruction lines and the compacted session summary before each question. They also predate the session store, span export, redaction and the rule that a command ending in `?` only reads. **No live run has checked the current prompt.** Rerun the live suites before quoting any live result for the current code.
 
 ### A grounding regression we found
 
@@ -84,6 +84,16 @@ python -m grantmatch --team --vertex-project YOUR_PROJECT_ID --trace 'Which gran
 The single navigator defaults to `gemini-3.5-flash`. The lighter `gemini-3.1-flash-lite` failed two of the 16 navigator cases; pass `--model` to compare it. The [team defaults](../grantmatch/models.toml) use `gemini-4-hydrogen` for the six application roles and `gemini-3.5-flash` for the optional judge. Both use the `global` location unless overridden. The six roles share one authorized client. Live evaluation requires a matching model ID or a three-digit version suffix and positive provider token usage. A model or transport error never silently triggers a replay.
 
 `--team` is explicit. Without it, `python -m grantmatch --vertex-project YOUR_PROJECT_ID` runs only the navigator. The local `--demo` flag cannot be combined with live inference. A recognized command such as `why G02` also bypasses the model; use a free-form question to test live interpretation.
+
+### Check the Cloud DLP pass
+
+The optional second redaction pass needs the Cloud DLP API enabled in the project and permission to use it, in addition to the user ADC described above. This command makes one paid inspection request and no model call:
+
+```bash
+python -m grantmatch --dlp-project YOUR_PROJECT_ID 'Reach me at jo@example.org about G02'
+```
+
+A working setup prints `Removed before processing: EMAIL_ADDRESS ×1.` and then the usual reply to an unrecognized request. The local detectors find this address on their own, so the count alone does not prove the remote call succeeded: a failed call ends the turn with `Turn failed (RedactionError)` instead. This path is covered by [tests with a stand-in transport](../tests/test_privacy.py). The author has **not** run it against the live service.
 
 ### Compare configurations
 
@@ -125,7 +135,7 @@ To add a regression, write an invented prompt and independently check the expect
 
 ## Continuous integration and container
 
-On pushes and pull requests, the [GitHub Actions workflow](../.github/workflows/ci.yml) installs the package, checks the installed model settings outside the source tree, lints the code, runs the tests, and replays both suites. The workflow then builds the [container](../Dockerfile) and verifies that the isolated demo ends with G02 on the shortlist. It has read-only repository permissions, requires no cloud secrets and does not publish or deploy anything.
+On pushes and pull requests, the [GitHub Actions workflow](../.github/workflows/ci.yml) installs the package, checks the installed model settings outside the source tree, lints the code, runs the tests, and replays both suites. The workflow then builds the [container](../Dockerfile) and verifies that the isolated demo ends with G02 on the shortlist. A second job runs `terraform init -backend=false` and `terraform validate` on the [infrastructure configuration](../infra/terraform/README.md); it checks the configuration against the provider schema and applies nothing. The workflow has read-only repository permissions, requires no cloud secrets and does not publish or deploy anything.
 
 With Docker available, run these checks from the checkout root:
 

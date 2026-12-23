@@ -12,7 +12,7 @@ The [command-line interface](../grantmatch/__main__.py) accepts an interactive s
 python -m grantmatch 'match spark 12000' 'what if 8000' 'why G02'
 ```
 
-The [navigator](../grantmatch/agent.py) exposes [eight ADK function tools](../grantmatch/tools.py). The command parser can select all eight. The hosted interpreter sees only five read-only tools. ADK supplies `ToolContext`; the model cannot provide session state as a tool argument.
+The [navigator](../grantmatch/agent.py) exposes [nine ADK function tools](../grantmatch/tools.py). The command parser can select all nine. The hosted interpreter sees only six read-only tools. ADK supplies `ToolContext`; the model cannot provide session state as a tool argument.
 
 | Tool | Input | Effect | Hosted model can request it? |
 | --- | --- | --- | --- |
@@ -22,6 +22,7 @@ The [navigator](../grantmatch/agent.py) exposes [eight ADK function tools](../gr
 | `explain_grant` | Grant ID | Check the current budget and return reasons and evidence | Yes |
 | `save_grant` | Grant ID | Recheck eligibility and add the ID once to the shortlist | No |
 | `show_shortlist` | None | List saved IDs | Yes |
+| `recall_decisions` | Search words | Search remembered decisions from this and earlier sessions | Yes |
 | `reset_session` | None | Clear the working selection, pending question and shortlist | No |
 | `guide` | Optional invalid-input flag | Show valid commands or decline an unsupported request | Yes, for a decline |
 
@@ -47,7 +48,40 @@ The [runtime](../grantmatch/runtime.py) creates one ADK session per conversation
 
 `reset` clears those working values, not the session transcript. Without a store, ending the CLI session discards its state. The [conversation tests](../tests/test_scenarios.py) replay the state transitions. [Isolation tests](../tests/test_agent.py) exercise separate sessions and concurrent saves.
 
-For a live free-form request, the navigator gets the current question, its instructions and the read-only tool declarations. The tool resolves the active applicant and budget from session state. A preview cannot alter either. The agents exchange evidence through `temp:` keys that last only for the current invocation.
+The tool resolves the active applicant and budget from session state. A preview cannot alter either. The agents exchange evidence through `temp:` keys that last only for the current invocation.
+
+### Compact the history
+
+A hosted interpreter never receives earlier prompts or replies. The [context module](../grantmatch/context.py) replaces the transcript with a typed summary, sent as a separate message before the current question:
+
+```json
+{"session_summary": {
+  "active": {"applicant_id": "spark", "amount": 12000, "saved": ["G01"]},
+  "recent": [{"action": "match", "status": "ok", "applicant_id": "spark", "amount": 12000, "ranked": ["G01", "G04"], "saved": []}],
+  "earlier": {"turns": 9, "actions": {"match": 5, "why": 4}, "grants": ["G02"], "amounts": [8000, 12000]}
+}}
+```
+
+`active` is the committed selection. `recent` holds the outcome of the last four turns in full, so a follow-up such as “the second one” can be resolved to a listed ID. Everything older is folded into `earlier`: a turn count, a count per action, the grants explained and the last six distinct amounts. The summary holds catalog IDs, enumerated values and whole numbers only, never free text, and it is rebuilt from the session's tool results on each request. In the [compaction test](../tests/test_context.py), the summary after 160 turns is under 700 characters and within 60 characters of its size after 8 turns.
+
+### Remember decisions across sessions
+
+The [decision memory](../grantmatch/memory.py) is an ADK `BaseMemoryService` over a small vector store. After a turn that commits a budget, saves a grant or resets, the runtime consolidates the session into notes: one for the request and one per shortlisted grant. Consolidation replaces that session's earlier notes, so memory follows a changed budget, a pruned shortlist or a reset. Notes are written from catalog facts and session state, never from what the user typed.
+
+Consolidation runs in the background. The reply returns first; the next turn, or the end of the conversation, waits for the pending write. A failed write is reported as a `memory` trace event and never fails a turn.
+
+`recall WORDS` searches the notes of every session for the same user:
+
+```bash
+python -m grantmatch --store grantmatch.db --session spring 'match spark 8000' 'save G02'
+python -m grantmatch --store grantmatch.db --session autumn 'recall robotics'
+```
+
+The second command runs in a different session and lists the G02 decision from `spring`. Each note is stored as a 2,048-dimension vector and ranked by cosine similarity; a query returns at most three notes that score 0.1 or more. The default embedding is signed feature hashing of words. It is deterministic and offline, and it is **lexical**: `robotics` matches “Robotics”, not “machines”. `DecisionMemory` accepts another embedding function for a learned model; none ships with the project. Without `--store`, memory lasts for one process. `adk run` uses ADK's own runner, which has no decision memory. The [memory tests](../tests/test_memory.py) cover ranking, isolation by user, consolidation after changes and the background write.
+
+### Cache the static context
+
+For hosted models, the runtime sets ADK's `ContextCacheConfig`, so ADK can reuse a Gemini context cache for the instruction and tool declarations. Each request keeps that static part first and the session summary and question last. ADK creates a cache only when a request reaches Gemini's 4,096-token minimum. Requests for this eight-grant catalog are far smaller, so **no cache is created today**, and ADK documents that the setting has no effect on models without explicit caching, such as Gemini 4. The [adapter test](../tests/test_vertex_adapter.py) checks that a small request is sent uncached and that no cache is requested.
 
 ### Keep a session between runs
 
@@ -62,7 +96,19 @@ The second process resumes the `default` session and lists G01. The committed ap
 
 `--session NAME` selects another session in the same file. A name has 1 to 32 lowercase letters, digits or hyphens. Sessions never share a shortlist. `--demo` always starts fresh and rejects `--store`.
 
-The file contains the working state and the transcript, including the text you typed. Keep it private; Git ignores `*.db` files. Delete the file to erase it. GrantMatch keeps no profile across sessions and has no semantic memory. A model still sees only the current question, never stored turns. The [restart tests](../tests/test_persistence.py) cover resumed state, separate names and unreadable files.
+The file contains the working state, the decision memory and the transcript, including the text you typed after redaction. Keep it private; Git ignores `*.db` files. Delete the file to erase it. A model never receives stored turns, only the compacted summary. The [restart tests](../tests/test_persistence.py) cover resumed state, separate names and unreadable files.
+
+## Remove personal details
+
+Every input passes through the [privacy module](../grantmatch/privacy.py) before anything else sees it. Local detectors replace email addresses, phone numbers, payment card numbers, US Social Security numbers and IP addresses with their type in brackets:
+
+```bash
+python -m grantmatch 'Email jo@example.org about G02'
+```
+
+The session transcript, the memory search, the logs and any hosted model receive `Email [EMAIL_ADDRESS] about G02`. The reply carries a `redacted` count per type, and the CLI reports `Removed before processing: EMAIL_ADDRESS ×1.` on standard error. A card number must pass its checksum and an address its numeric ranges, so budgets, dates and grant IDs are left alone. The detectors are patterns: they do not find names or postal addresses.
+
+`--dlp-project PROJECT` adds a second pass through Cloud DLP's `content:deidentify` method for the same five types. The local pass runs first, so what it finds never leaves the machine. Each turn makes one paid request with your local user credentials. If the request fails, the turn stops before anything is stored or sent to a model. The [privacy tests](../tests/test_privacy.py) exercise this path with a stand-in transport. It has **not** been run against the live service by the author.
 
 ## Eligibility and ranking
 
@@ -83,7 +129,7 @@ The team makes these decisions:
 
 | Stage | Information available | Output and check |
 | --- | --- | --- |
-| Orchestrator | Current question and read-only schemas | One validated tool and arguments. The tool generates the screen. |
+| Orchestrator | Compacted session summary, current question and read-only schemas | One validated tool and arguments. The tool generates the screen. |
 | Discovery, Eligibility and Strategy | Each sees its own [candidate evidence](../grantmatch/evidence.py), structured facts and topic labels | ADK `ParallelAgent` runs the three roles concurrently. Each selects one allowed card ID and writes its own temporary key. |
 | Critique | Three selections and the screen | Select a caution and approve or veto. A veto stops the report stage. |
 | Report | Four approved statements | Return a permutation of the four roles, with no missing or repeated role. |
@@ -95,27 +141,29 @@ The single navigator allows one model call and 30 seconds per turn. Team mode al
 
 ## Read a trace
 
-Use `--json` for one reply per line on standard output and `--trace` for structured events on standard error. Run this offline from the project root:
+Use `--json` for one reply per line on standard output and `--trace` for structured log records on standard error. Run this offline from the project root:
 
 ```bash
 python -m grantmatch --json --trace 'match spark 12000' 'why G02'
 ```
 
-The first turn produces events like these. The example shortens the trace ID and rounds elapsed times:
+The [log module](../grantmatch/logs.py) sends each event through Python's `logging` with the JSON handler from the Cloud Logging library, so every record is one JSON object with a severity. The first turn produces records like these. The example shortens the trace ID, rounds elapsed times and omits the handler's standard `logging.googleapis.com/...` fields:
 
 ```jsonl
-{"trace_id":"turn-1","tool":"find_grants","origin":"command","accepted":true,"stage":"route","agent":"GrantNavigator","elapsed_ms":140}
-{"trace_id":"turn-1","tool":"find_grants","status":"ok","action":"match","eligible":2,"excluded":6,"stage":"tool","agent":"GrantNavigator","elapsed_ms":142}
-{"trace_id":"turn-1","stage":"brief","agent":"BriefWriter","status":"ok","action":"match","elapsed_ms":143}
+{"trace_id":"turn-1","tool":"find_grants","origin":"command","accepted":true,"stage":"route","agent":"GrantNavigator","elapsed_ms":140,"message":"turn.route","severity":"INFO"}
+{"trace_id":"turn-1","tool":"find_grants","status":"ok","action":"match","eligible":2,"excluded":6,"stage":"tool","agent":"GrantNavigator","elapsed_ms":142,"message":"turn.tool","severity":"INFO"}
+{"trace_id":"turn-1","stage":"brief","agent":"BriefWriter","status":"ok","action":"match","elapsed_ms":143,"message":"turn.brief","severity":"INFO"}
 ```
 
-Group events by `trace_id`. `elapsed_ms` measures time since the turn started; **do not sum it**. Each specialist's `duration_ms` measures its own work. A complete team answer has `route`, `tool`, five `analysis` events and `brief`. The first three analyses can arrive in any order. `review: withheld` indicates a rejected handoff. An `error` event reports the error type without borrowing another agent's token count or success status.
+Group events by `trace_id`. `elapsed_ms` measures time since the turn started; **do not sum it**. Each specialist's `duration_ms` measures its own work. A complete team answer has `route`, `tool`, five `analysis` events and `brief`. The first three analyses can arrive in any order. `review: withheld` indicates a rejected handoff. An `error` event has severity `ERROR` and reports the error type without borrowing another agent's token count or success status. A `brief` event carries `redactions` when personal details were removed from the input.
 
-`origin: model` identifies the interpretation path, which replay can also exercise. For live evidence, check the evaluation mode, returned model versions and positive provider token counts. Custom trace records omit prompts, arguments, answers and session IDs. The application emits local events, not a hosted dashboard. Third-party debug logs may contain more information; never publish those logs.
+The handler also writes `logging.googleapis.com/trace` and `logging.googleapis.com/spanId`. They are empty unless `--otel` is active; then they hold the OpenTelemetry IDs of the turn, so a log record can be joined to its span. The source location is a path inside the package, never an installation path. The [log tests](../tests/test_logs.py) check the format, the join and the absence of local paths.
+
+`origin: model` identifies the interpretation path, which replay can also exercise. For live evidence, check the evaluation mode, returned model versions and positive provider token counts. Trace records omit prompts, arguments, answers and session IDs. The application writes local records, not a hosted dashboard. Third-party debug logs may contain more information; never publish those logs.
 
 ## Export OpenTelemetry spans
 
-`--trace` events are GrantMatch's own compact log. For standard tooling, `--otel` exports OpenTelemetry spans as well or instead. Run this offline from the project root:
+`--trace` records are GrantMatch's own compact log. For standard tooling, `--otel` exports OpenTelemetry spans as well or instead. Run this offline from the project root:
 
 ```bash
 python -m grantmatch --otel console 'match spark 12000'
@@ -125,16 +173,17 @@ python -m grantmatch --otel console 'match spark 12000'
 
 ```text
 grantmatch.turn
-└── invocation
-    └── invoke_agent GrantMatch
-        ├── invoke_agent GrantNavigator
-        │   └── call_llm
-        │       └── generate_content local-command-grammar
-        │           └── execute_tool find_grants
-        └── invoke_agent BriefWriter
+├── invocation
+│   └── invoke_agent GrantMatch
+│       ├── invoke_agent GrantNavigator
+│       │   └── call_llm
+│       │       └── generate_content local-command-grammar
+│       │           └── execute_tool find_grants
+│       └── invoke_agent BriefWriter
+└── grantmatch.memory.consolidate
 ```
 
-The root span records `grantmatch.mode`, `grantmatch.action` and `grantmatch.status`. Its `grantmatch.invocation_id` equals the `trace_id` field of the `--trace` events, so you can join the two views. A failed turn has an error status and an `error.type` attribute.
+The root span records `grantmatch.mode`, `grantmatch.action` and `grantmatch.status`, and `grantmatch.redactions` when personal details were removed. Its `grantmatch.invocation_id` equals the `trace_id` field of the `--trace` records, so you can join the two views. A failed turn has an error status and an `error.type` attribute. `grantmatch.memory.consolidate` appears after a turn that changes the selection; it covers the background memory write and can end after the root span.
 
 `--otel otlp` sends the same spans over OTLP/HTTP. Set `OTEL_EXPORTER_OTLP_ENDPOINT` to your collector first; there is no default destination.
 

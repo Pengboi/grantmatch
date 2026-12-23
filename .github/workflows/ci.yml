@@ -36,3 +36,18 @@ jobs:
           docker run --rm --network none --read-only --tmpfs /tmp --entrypoint /opt/agent/bin/python grantmatch:test -I -c 'from grantmatch.roles import load_models; assert load_models()["orchestrator"]'
           docker run --rm --network none --read-only --tmpfs /tmp grantmatch:test --demo --json > demo.jsonl
           python -c 'import json; rows = [json.loads(line) for line in open("demo.jsonl")]; assert rows[-1]["saved"] == ["G02"]'
+  infrastructure:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.9.8
+      - name: Validate the Terraform configuration (no cloud access, nothing applied)
+        working-directory: infra/terraform
+        run: |
+          terraform init -backend=false -input=false
+          terraform validate

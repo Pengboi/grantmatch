@@ -11,7 +11,7 @@ from grantmatch.runtime import Conversation
 SCENARIOS = json.loads(
     (Path(__file__).resolve().parents[1] / "evals" / "scenarios.json").read_text(encoding="utf-8")
 )
-ACTIONS = {"match", "why", "what_if", "save", "saved", "reset", "help", "invalid"}
+ACTIONS = {"match", "why", "what_if", "save", "saved", "recall", "reset", "help", "invalid"}
 
 
 def _check_reasons(reasons):

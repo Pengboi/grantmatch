@@ -15,6 +15,20 @@ def render(result: dict) -> str:
         return "Shortlist: " + (
             "; ".join(f"{g} · {GRANTS[g].title}" for g in result["saved"]) or "empty"
         )
+    if action == "recall":
+        if not result["notes"]:
+            return (
+                f"Nothing remembered matches “{result['query']}”. "
+                "Decisions are remembered after a match or a save."
+            )
+        lines = [f"Remembered decisions for “{result['query']}”:"]
+        for position, note in enumerate(result["notes"], 1):
+            if note["session"] == result["current_session"]:
+                where = "this session"
+            else:
+                where = f"session {note['session']}" if note["session"] else "an earlier session"
+            lines.append(f"{position}. {note['text']} ({where})")
+        return "\n".join(lines)
     applicant = APPLICANTS[result["applicant_id"]]
     budget = result["amount"]
     if action == "why":
