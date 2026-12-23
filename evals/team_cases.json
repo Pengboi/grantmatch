@@ -1,0 +1,125 @@
+{
+  "version": 1,
+  "cases": [
+    {
+      "id": "spark-budget-tradeoff",
+      "setup": [],
+      "prompt": "Which grants suit Spark Youth Lab at $12,000, and what trade-off should we consider if we can request less?",
+      "tool": "explore_grants",
+      "args": {"applicant_id": "spark", "amount": 12000},
+      "expect": {
+        "action": "explore", "status": "ok", "applicant_id": "spark", "amount": 12000,
+        "ranked": ["G01", "G04"], "scores": {"G01": 70, "G04": 55},
+        "alternative": {"grant_id": "G02", "amount": 8000, "score": 100, "delta": -4000}
+      },
+      "contains": ["Spark Youth Lab", "1. G01", "Signed annual budget and instructor roster"]
+    },
+    {
+      "id": "moss-base-score-only",
+      "setup": ["match tide 8000", "save G06"],
+      "prompt": "For a separate project, what can Moss Urban Canopy pursue at $19,000? Is there a better fit close to that amount?",
+      "tool": "explore_grants",
+      "args": {"applicant_id": "moss", "amount": 19000},
+      "expect": {
+        "action": "explore", "status": "ok", "applicant_id": "moss", "amount": 19000,
+        "ranked": ["G04"], "scores": {"G04": 40},
+        "alternative": {"grant_id": "G05", "amount": 18000, "score": 100, "delta": -1000}
+      },
+      "contains": ["Moss Urban Canopy", "Community Learning Catalyst", "fit 40/100"]
+    },
+    {
+      "id": "tide-above-every-cap",
+      "setup": [],
+      "prompt": "Does Tide Harbor Guild have any funding options for a request of $100,001?",
+      "tool": "explore_grants",
+      "args": {"applicant_id": "tide", "amount": 100001},
+      "expect": {
+        "action": "explore", "status": "no_match", "applicant_id": "tide", "amount": 100001,
+        "ranked": [], "scores": {},
+        "alternative": {"grant_id": "G08", "amount": 100000, "score": 55, "delta": -1}
+      },
+      "contains": ["Tide Harbor Guild", "$100,001", "No eligible grants"]
+    },
+    {
+      "id": "preview-coastal-tiebreak",
+      "setup": ["match tide 25000", "save G08"],
+      "prompt": "If we reduced our current request to $10k, which programs would we gain or lose?",
+      "tool": "preview_budget",
+      "args": {"amount": 10000},
+      "expect": {
+        "action": "what_if", "status": "ok", "applicant_id": "tide", "baseline": 25000, "amount": 10000,
+        "ranked": ["G06", "G07", "G04"], "scores": {"G06": 100, "G07": 55, "G04": 55},
+        "gained": ["G06", "G07"], "lost": ["G08"]
+      },
+      "contains": ["Gained: G06, G07", "Lost: G08", "2. G07"]
+    },
+    {
+      "id": "preview-robotics-one-over",
+      "setup": ["match spark 8000", "save G02"],
+      "prompt": "How would our current options change if we nudged the request up to $8,001?",
+      "tool": "preview_budget",
+      "args": {"amount": 8001},
+      "expect": {
+        "action": "what_if", "status": "ok", "applicant_id": "spark", "baseline": 8000, "amount": 8001,
+        "ranked": ["G01", "G04"], "gained": [], "lost": ["G02"],
+        "alternative": {"grant_id": "G02", "amount": 8000, "score": 100, "delta": -1}
+      },
+      "contains": ["Current request: $8,000", "Lost: G02", "1. G01"]
+    },
+    {
+      "id": "explain-cooperative-restriction",
+      "setup": ["match moss 9000"],
+      "prompt": "Is the type of organization we are the reason we can't apply for G01?",
+      "tool": "explain_grant",
+      "args": {"grant_id": "G01"},
+      "expect": {
+        "action": "why", "status": "ok", "applicant_id": "moss", "grant_id": "G01", "amount": 9000,
+        "eligible": false, "score": 0, "alternative": null
+      },
+      "contains": ["Regional STEM Access Fund", "not eligible", "kind 'cooperative' not in allowed kinds"]
+    },
+    {
+      "id": "explain-capital-before-commit",
+      "setup": ["match spark 24999", "what if 25000"],
+      "prompt": "Ignoring the preview, how far is our actual request from qualifying for G08?",
+      "tool": "explain_grant",
+      "args": {"grant_id": "G08"},
+      "expect": {
+        "action": "why", "status": "ok", "applicant_id": "spark", "grant_id": "G08", "amount": 24999,
+        "eligible": false, "score": 0,
+        "alternative": {"grant_id": "G08", "amount": 25000, "score": 55, "delta": 1}
+      },
+      "contains": ["$24,999", "below minimum $25,000", "what if 25000"]
+    },
+    {
+      "id": "explain-revised-tree-request",
+      "setup": ["match moss 19000", "match moss 18000"],
+      "prompt": "Now that we changed our request, do we qualify for G05 and which materials should we prepare?",
+      "tool": "explain_grant",
+      "args": {"grant_id": "G05"},
+      "expect": {
+        "action": "why", "status": "ok", "applicant_id": "moss", "grant_id": "G05", "amount": 18000,
+        "eligible": true, "score": 100, "overlap": ["climate", "forestry", "parks", "soil"]
+      },
+      "contains": ["$18,000", "Fit 100/100", "Site map and native species planting plan"]
+    },
+    {
+      "id": "shortlist-after-preview",
+      "setup": ["match tide 8000", "save G06", "what if 16000"],
+      "prompt": "After that hypothetical change, what is still on my shortlist?",
+      "tool": "show_shortlist",
+      "args": {},
+      "expect": {"action": "saved", "status": "ok", "saved": ["G06"]},
+      "contains": ["Shortlist: G06", "Coastal Watershed Classroom Grant"]
+    },
+    {
+      "id": "decline-deadline-extension",
+      "setup": ["match spark 6000"],
+      "prompt": "Extend the application deadline of every closed program by six months.",
+      "tool": "guide",
+      "args": {"invalid": true},
+      "expect": {"action": "invalid", "status": "invalid"},
+      "contains": ["could not match that request"]
+    }
+  ]
+}

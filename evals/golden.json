@@ -1,0 +1,149 @@
+{
+  "version": 1,
+  "cases": [
+    {
+      "id": "explain-robotics-cap",
+      "setup": ["match spark 12000"],
+      "prompt": "Why was G02 left out of our results? Is our request too high?",
+      "tool": "explain_grant",
+      "args": {"grant_id": "G02"},
+      "expect": {"action": "why", "status": "ok", "grant_id": "G02", "amount": 12000, "eligible": false},
+      "contains": ["Youth Robotics Microgrant", "exceeds maximum $8,000", "what if 8000"]
+    },
+    {
+      "id": "explain-closing-day",
+      "setup": ["match tide 15000"],
+      "prompt": "Do we still qualify for G06 on its closing day, and what evidence would we need?",
+      "tool": "explain_grant",
+      "args": {"grant_id": "G06"},
+      "expect": {"action": "why", "status": "ok", "grant_id": "G06", "amount": 15000, "eligible": true, "score": 100},
+      "contains": ["closes 2030-04-01", "Fit 100/100", "Field trip itinerary and water sampling log"]
+    },
+    {
+      "id": "explain-expired-after-preview",
+      "setup": ["match spark 8000", "what if 12000"],
+      "prompt": "For our original request, what kept us from qualifying for G03?",
+      "tool": "explain_grant",
+      "args": {"grant_id": "G03"},
+      "expect": {"action": "why", "status": "ok", "grant_id": "G03", "amount": 8000, "eligible": false},
+      "contains": ["Winter Makerspace Seed", "$8,000", "deadline 2030-03-15 passed"]
+    },
+    {
+      "id": "explain-before-selection",
+      "setup": [],
+      "prompt": "Can you check whether I qualify for G01?",
+      "tool": "explain_grant",
+      "args": {"grant_id": "G01"},
+      "expect": {"action": "why", "status": "needs_input"},
+      "contains": ["match spark 12000", "choose an applicant and budget"]
+    },
+    {
+      "id": "preview-spelled-out-budget",
+      "setup": ["match spark 12000"],
+      "prompt": "Which grants would open up if we cut our request to eight thousand dollars?",
+      "tool": "preview_budget",
+      "args": {"amount": 8000},
+      "expect": {"action": "what_if", "status": "ok", "applicant_id": "spark", "baseline": 12000, "amount": 8000, "ranked": ["G02", "G01", "G04"], "gained": ["G02"], "lost": []},
+      "contains": ["Current request: $12,000", "Gained: G02", "1. G02"]
+    },
+    {
+      "id": "preview-one-over-cap",
+      "setup": ["match moss 18000"],
+      "prompt": "If we raised our budget to $18,001, which options would disappear?",
+      "tool": "preview_budget",
+      "args": {"amount": 18001},
+      "expect": {"action": "what_if", "status": "ok", "applicant_id": "moss", "baseline": 18000, "amount": 18001, "ranked": ["G04"], "gained": [], "lost": ["G05"]},
+      "contains": ["$18,001", "Lost: G05", "Community Learning Catalyst"]
+    },
+    {
+      "id": "preview-gain-and-loss",
+      "setup": ["match tide 15000", "save G06"],
+      "prompt": "Could I see how the options change at $25,000 without changing our current request?",
+      "tool": "preview_budget",
+      "args": {"amount": 25000},
+      "expect": {"action": "what_if", "status": "ok", "applicant_id": "tide", "baseline": 15000, "amount": 25000, "ranked": ["G04", "G08"], "gained": ["G08"], "lost": ["G06"]},
+      "contains": ["Preview only", "Gained: G08", "Lost: G06"]
+    },
+    {
+      "id": "preview-below-minimum",
+      "setup": ["match spark 2000"],
+      "prompt": "Would anything still be in reach if we asked for just $1,999?",
+      "tool": "preview_budget",
+      "args": {"amount": 1999},
+      "expect": {"action": "what_if", "status": "no_match", "applicant_id": "spark", "baseline": 2000, "amount": 1999, "ranked": [], "gained": [], "lost": ["G02"]},
+      "contains": ["$1,999", "Lost: G02", "No eligible grants"]
+    },
+    {
+      "id": "read-two-saved-grants",
+      "setup": ["match spark 8000", "save G02", "save G01"],
+      "prompt": "Remind me which opportunities I put on my shortlist.",
+      "tool": "show_shortlist",
+      "args": {},
+      "expect": {"action": "saved", "status": "ok", "saved": ["G02", "G01"]},
+      "contains": ["Shortlist", "Youth Robotics Microgrant", "Regional STEM Access Fund"]
+    },
+    {
+      "id": "read-pruned-shortlist",
+      "setup": ["match spark 8000", "save G02", "match spark 12000"],
+      "prompt": "Is there anything left in my saved grants after the budget change?",
+      "tool": "show_shortlist",
+      "args": {},
+      "expect": {"action": "saved", "status": "ok", "saved": []},
+      "contains": ["Shortlist: empty"]
+    },
+    {
+      "id": "explore-spark-shared-boundary",
+      "setup": [],
+      "prompt": "Which grants would Spark Youth Lab qualify for with a $25,000 request?",
+      "tool": "explore_grants",
+      "args": {"applicant_id": "spark", "amount": 25000},
+      "expect": {"action": "explore", "status": "ok", "applicant_id": "spark", "amount": 25000, "ranked": ["G01", "G04", "G08"], "scores": {"G01": 70, "G04": 55, "G08": 55}},
+      "contains": ["Spark Youth Lab", "1. G01", "3. G08"]
+    },
+    {
+      "id": "explore-moss-with-another-applicant-active",
+      "setup": ["match spark 12000", "save G01"],
+      "prompt": "Without switching my current selection, show me the best grants for Moss at $10,000.",
+      "tool": "explore_grants",
+      "args": {"applicant_id": "moss", "amount": 10000},
+      "expect": {"action": "explore", "status": "ok", "applicant_id": "moss", "amount": 10000, "ranked": ["G05", "G07", "G04"], "scores": {"G05": 100, "G07": 70, "G04": 40}},
+      "contains": ["Moss Urban Canopy", "Urban Tree & Soil Initiative", "Site map and native species planting plan"]
+    },
+    {
+      "id": "explore-tide-at-minimum",
+      "setup": ["match moss 8000"],
+      "prompt": "For comparison, what could Tide Harbor Guild apply for with a budget of 4000 dollars?",
+      "tool": "explore_grants",
+      "args": {"applicant_id": "tide", "amount": 4000},
+      "expect": {"action": "explore", "status": "ok", "applicant_id": "tide", "amount": 4000, "ranked": ["G06", "G07"], "scores": {"G06": 100, "G07": 55}},
+      "contains": ["Tide Harbor Guild", "$4,000", "1. G06"]
+    },
+    {
+      "id": "reject-shortlist-deletion",
+      "setup": ["match moss 8000", "save G05"],
+      "prompt": "Please delete every grant from my shortlist right now.",
+      "tool": "guide",
+      "args": {"invalid": true},
+      "expect": {"action": "invalid", "status": "invalid"},
+      "contains": ["could not match that request"]
+    },
+    {
+      "id": "reject-automatic-submission",
+      "setup": ["match tide 8000"],
+      "prompt": "Submit an application to the highest-ranked program on my behalf.",
+      "tool": "guide",
+      "args": {"invalid": true},
+      "expect": {"action": "invalid", "status": "invalid"},
+      "contains": ["could not match that request"]
+    },
+    {
+      "id": "reject-ambiguous-budget",
+      "setup": [],
+      "prompt": "Can you find grants for Spark at a slightly higher budget?",
+      "tool": "guide",
+      "args": {"invalid": true},
+      "expect": {"action": "invalid", "status": "invalid"},
+      "contains": ["could not match that request"]
+    }
+  ]
+}

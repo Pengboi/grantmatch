@@ -1,0 +1,11 @@
+# Central model configuration for GrantMatch roles (no project or provider settings).
+default = "gemini-4-hydrogen"
+judge = "gemini-3.5-flash"
+
+# Optional per-role overrides (all six agent roles inherit `default` unless set):
+# orchestrator = "gemini-4-hydrogen"
+# discovery = "gemini-4-hydrogen"
+# eligibility = "gemini-4-hydrogen"
+# strategy = "gemini-4-hydrogen"
+# critique = "gemini-4-hydrogen"
+# report = "gemini-4-hydrogen"

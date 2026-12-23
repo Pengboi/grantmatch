@@ -1,0 +1,94 @@
+[
+  {
+    "name": "explain-budget-and-closure",
+    "turns": [
+      ["match spark 12000", {"status": "ok", "action": "match", "applicant_id": "spark", "amount": 12000, "first": "G01", "excludes": ["G02", "G03"]}],
+      ["why G02", {"status": "ok", "action": "why", "grant_id": "G02", "eligible": false, "amount": 12000}],
+      ["why G03", {"status": "ok", "action": "why", "grant_id": "G03", "eligible": false, "amount": 12000}],
+      ["why G01", {"status": "ok", "action": "why", "grant_id": "G01", "eligible": true, "amount": 12000}]
+    ]
+  },
+  {
+    "name": "preview-does-not-change-eligibility-or-saves",
+    "turns": [
+      ["match spark 12000", {"status": "ok", "action": "match", "first": "G01"}],
+      ["save G01", {"status": "ok", "action": "save", "saved": ["G01"]}],
+      ["what if 8000", {"status": "ok", "action": "what_if", "applicant_id": "spark", "amount": 8000, "first": "G02", "includes": ["G01"], "excludes": ["G03"]}],
+      ["why G02", {"status": "ok", "action": "why", "grant_id": "G02", "eligible": false, "amount": 12000}],
+      ["save G02", {"status": "invalid"}],
+      ["saved", {"status": "ok", "action": "saved", "saved": ["G01"]}]
+    ]
+  },
+  {
+    "name": "apply-threshold-and-save-once",
+    "turns": [
+      ["match spark 12000", {"status": "ok", "action": "match", "excludes": ["G02"]}],
+      ["match spark 8000", {"status": "ok", "action": "match", "amount": 8000, "first": "G02", "includes": ["G01"]}],
+      ["why G02", {"status": "ok", "action": "why", "grant_id": "G02", "eligible": true, "amount": 8000}],
+      ["save G02", {"status": "ok", "action": "save", "saved": ["G02"]}],
+      ["save G02", {"status": "ok", "action": "save", "saved": ["G02"]}],
+      ["saved", {"status": "ok", "action": "saved", "saved": ["G02"]}],
+      ["match spark 12000", {"status": "ok", "action": "match", "excludes": ["G02"]}],
+      ["saved", {"status": "ok", "action": "saved", "saved": []}]
+    ]
+  },
+  {
+    "name": "switch-applicants-and-return",
+    "turns": [
+      ["match spark 8000", {"status": "ok", "action": "match", "applicant_id": "spark"}],
+      ["save G02", {"status": "ok", "action": "save", "saved": ["G02"]}],
+      ["match moss 8000", {"status": "ok", "action": "match", "applicant_id": "moss", "amount": 8000}],
+      ["saved", {"status": "ok", "action": "saved", "saved": []}],
+      ["match tide 8000", {"status": "ok", "action": "match", "applicant_id": "tide", "amount": 8000}],
+      ["match spark 8000", {"status": "ok", "action": "match", "first": "G02"}],
+      ["saved", {"status": "ok", "action": "saved", "saved": []}]
+    ]
+  },
+  {
+    "name": "fresh-session-and-reset-require-a-match",
+    "turns": [
+      ["why G01", {"status": "needs_input"}],
+      ["what if 8000", {"status": "needs_input"}],
+      ["save G01", {"status": "needs_input"}],
+      ["match spark 12000", {"status": "ok", "action": "match", "first": "G01"}],
+      ["save G01", {"status": "ok", "action": "save", "saved": ["G01"]}],
+      ["reset", {"status": "ok", "action": "reset"}],
+      ["why G01", {"status": "needs_input"}],
+      ["match spark 12000", {"status": "ok", "action": "match"}],
+      ["saved", {"status": "ok", "action": "saved", "saved": []}]
+    ]
+  },
+  {
+    "name": "complete-missing-amount",
+    "turns": [
+      ["match spark", {"status": "needs_input", "action": "match"}],
+      ["12000", {"status": "ok", "action": "match", "applicant_id": "spark", "amount": 12000, "first": "G01", "excludes": ["G02"]}],
+      ["why G02", {"status": "ok", "action": "why", "grant_id": "G02", "eligible": false, "amount": 12000}]
+    ]
+  },
+  {
+    "name": "invalid-commands-preserve-baseline",
+    "turns": [
+      ["match spark 12000", {"status": "ok", "action": "match"}],
+      ["save G01", {"status": "ok", "action": "save", "saved": ["G01"]}],
+      ["save G99", {"status": "invalid"}],
+      ["why G99", {"status": "invalid"}],
+      ["match comet 8000", {"status": "invalid"}],
+      ["match spark -5", {"status": "invalid"}],
+      ["what if lots", {"status": "invalid"}],
+      ["show me the moon", {"status": "invalid", "action": "invalid"}],
+      ["why G01", {"status": "ok", "action": "why", "grant_id": "G01", "eligible": true, "amount": 12000}],
+      ["saved", {"status": "ok", "action": "saved", "saved": ["G01"]}]
+    ]
+  },
+  {
+    "name": "empty-preview-and-real-no-match-recover",
+    "turns": [
+      ["match spark 8000", {"status": "ok", "action": "match", "first": "G02"}],
+      ["what if 1000000", {"status": "no_match", "action": "what_if", "applicant_id": "spark", "amount": 1000000, "ranked": [], "excludes": ["G01", "G02"]}],
+      ["why G02", {"status": "ok", "action": "why", "grant_id": "G02", "eligible": true, "amount": 8000}],
+      ["match spark 1000000", {"status": "no_match", "action": "match", "applicant_id": "spark", "amount": 1000000, "ranked": [], "excludes": ["G01", "G02"]}],
+      ["match spark 12000", {"status": "ok", "action": "match", "amount": 12000, "first": "G01"}]
+    ]
+  }
+]

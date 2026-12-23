@@ -1,0 +1,261 @@
+{
+  "spark-budget-tradeoff": {
+    "prompt": "Which grants suit Spark Youth Lab at $12,000, and what trade-off should we consider if we can request less?",
+    "orchestrator": {
+      "tool": "explore_grants",
+      "args": {
+        "applicant_id": "spark",
+        "amount": 12000
+      }
+    },
+    "strategy": {
+      "card_id": "strat_alt_g02"
+    },
+    "discovery": {
+      "card_id": "disc_top_g01"
+    },
+    "eligibility": {
+      "card_id": "elig_budget_g02"
+    },
+    "critique": {
+      "approved": true,
+      "card_id": "crit_gap_g02"
+    },
+    "report": {
+      "order": [
+        "critique",
+        "strategy",
+        "discovery",
+        "eligibility"
+      ]
+    }
+  },
+  "moss-base-score-only": {
+    "prompt": "For a separate project, what can Moss Urban Canopy pursue at $19,000? Is there a better fit close to that amount?",
+    "orchestrator": {
+      "tool": "explore_grants",
+      "args": {
+        "applicant_id": "moss",
+        "amount": 19000
+      }
+    },
+    "strategy": {
+      "card_id": "strat_alt_g05"
+    },
+    "discovery": {
+      "card_id": "disc_top_g04"
+    },
+    "eligibility": {
+      "card_id": "elig_budget_g05"
+    },
+    "critique": {
+      "approved": true,
+      "card_id": "crit_gap_g05"
+    },
+    "report": {
+      "order": [
+        "critique",
+        "strategy",
+        "discovery",
+        "eligibility"
+      ]
+    }
+  },
+  "tide-above-every-cap": {
+    "prompt": "Does Tide Harbor Guild have any funding options for a request of $100,001?",
+    "orchestrator": {
+      "tool": "explore_grants",
+      "args": {
+        "applicant_id": "tide",
+        "amount": 100001
+      }
+    },
+    "strategy": {
+      "card_id": "strat_alt_g08"
+    },
+    "discovery": {
+      "card_id": "disc_no_match"
+    },
+    "eligibility": {
+      "card_id": "elig_budget_range"
+    },
+    "critique": {
+      "approved": true,
+      "card_id": "crit_hard_gates"
+    },
+    "report": {
+      "order": [
+        "discovery",
+        "eligibility",
+        "strategy",
+        "critique"
+      ]
+    }
+  },
+  "preview-coastal-tiebreak": {
+    "prompt": "If we reduced our current request to $10k, which programs would we gain or lose?",
+    "orchestrator": {
+      "tool": "preview_budget",
+      "args": {
+        "amount": 10000
+      }
+    },
+    "strategy": {
+      "card_id": "strat_backup_g07"
+    },
+    "discovery": {
+      "card_id": "disc_top_g06"
+    },
+    "eligibility": {
+      "card_id": "elig_bounds_g06"
+    },
+    "critique": {
+      "approved": true,
+      "card_id": "crit_lost"
+    },
+    "report": {
+      "order": [
+        "critique",
+        "discovery",
+        "strategy",
+        "eligibility"
+      ]
+    }
+  },
+  "preview-robotics-one-over": {
+    "prompt": "How would our current options change if we nudged the request up to $8,001?",
+    "orchestrator": {
+      "tool": "preview_budget",
+      "args": {
+        "amount": 8001
+      }
+    },
+    "strategy": {
+      "card_id": "strat_alt_g02"
+    },
+    "discovery": {
+      "card_id": "disc_top_g01"
+    },
+    "eligibility": {
+      "card_id": "elig_budget_g02"
+    },
+    "critique": {
+      "approved": true,
+      "card_id": "crit_lost"
+    },
+    "report": {
+      "order": [
+        "critique",
+        "eligibility",
+        "strategy",
+        "discovery"
+      ]
+    }
+  },
+  "explain-cooperative-restriction": {
+    "prompt": "Is the type of organization we are the reason we can't apply for G01?",
+    "orchestrator": {
+      "tool": "explain_grant",
+      "args": {
+        "grant_id": "G01"
+      }
+    },
+    "strategy": {
+      "card_id": "strat_skip_g01"
+    },
+    "discovery": {
+      "card_id": "disc_ineligible_g01"
+    },
+    "eligibility": {
+      "card_id": "elig_reason_g01_1"
+    },
+    "critique": {
+      "approved": true,
+      "card_id": "crit_hard_gates_g01"
+    },
+    "report": {
+      "order": [
+        "eligibility",
+        "discovery",
+        "strategy",
+        "critique"
+      ]
+    }
+  },
+  "explain-capital-before-commit": {
+    "prompt": "Ignoring the preview, how far is our actual request from qualifying for G08?",
+    "orchestrator": {
+      "tool": "explain_grant",
+      "args": {
+        "grant_id": "G08"
+      }
+    },
+    "strategy": {
+      "card_id": "strat_rebudget_g08"
+    },
+    "discovery": {
+      "card_id": "disc_ineligible_g08"
+    },
+    "eligibility": {
+      "card_id": "elig_reason_g08_1"
+    },
+    "critique": {
+      "approved": true,
+      "card_id": "crit_hard_gates_g08"
+    },
+    "report": {
+      "order": [
+        "eligibility",
+        "discovery",
+        "strategy",
+        "critique"
+      ]
+    }
+  },
+  "explain-revised-tree-request": {
+    "prompt": "Now that we changed our request, do we qualify for G05 and which materials should we prepare?",
+    "orchestrator": {
+      "tool": "explain_grant",
+      "args": {
+        "grant_id": "G05"
+      }
+    },
+    "strategy": {
+      "card_id": "strat_prepare_g05"
+    },
+    "discovery": {
+      "card_id": "disc_fit_g05"
+    },
+    "eligibility": {
+      "card_id": "elig_terms_g05"
+    },
+    "critique": {
+      "approved": true,
+      "card_id": "crit_evidence_g05"
+    },
+    "report": {
+      "order": [
+        "critique",
+        "strategy",
+        "eligibility",
+        "discovery"
+      ]
+    }
+  },
+  "shortlist-after-preview": {
+    "prompt": "After that hypothetical change, what is still on my shortlist?",
+    "orchestrator": {
+      "tool": "show_shortlist",
+      "args": {}
+    }
+  },
+  "decline-deadline-extension": {
+    "prompt": "Extend the application deadline of every closed program by six months.",
+    "orchestrator": {
+      "tool": "guide",
+      "args": {
+        "invalid": true
+      }
+    }
+  }
+}
